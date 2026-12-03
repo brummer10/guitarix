@@ -1,0 +1,34 @@
+@prefix modgui: <http://moddevices.com/ns/modgui#> .
+@prefix lv2:    <http://lv2plug.in/ns/lv2core#> .
+
+<http://guitarix.sourceforge.net/plugins/gxmetal_head#metal_head>
+    modgui:gui [
+        modgui:resourcesDirectory <modgui> ;
+        modgui:iconTemplate <modgui/icon-gxmetalhead.html> ;
+        modgui:stylesheet <modgui/stylesheet-gxmetalhead.css> ;
+        modgui:screenshot <modgui/screenshot-gxmetalhead.png> ;
+        modgui:thumbnail <modgui/thumbnail-gxmetalhead.png> ;
+        modgui:brand "Guitarix" ;
+        modgui:label "Metal Head" ;
+        modgui:model "boxy" ;
+        modgui:panel "4-knobs" ;
+        modgui:color "black" ;
+        modgui:knob "black" ;
+        modgui:port [
+            lv2:index 0 ;
+            lv2:symbol "PREGAIN" ;
+            lv2:name "Pregain" ;
+        ] , [
+            lv2:index 1 ;
+            lv2:symbol "DRIVE" ;
+            lv2:name "Drive" ;
+        ] , [
+            lv2:index 2 ;
+            lv2:symbol "GAIN1" ;
+            lv2:name "Level" ;
+        ] , [
+            lv2:index 3 ;
+            lv2:symbol "TONE" ;
+            lv2:name "Tone" ;
+        ] ;
+    ] .
