@@ -23,6 +23,6 @@
 <http://guitarix.sourceforge.net/plugins/gx_w20#w20>
     a lv2:Plugin ;
     lv2:binary <gx_w20@LIB_EXT@>  ;
-    rdfs:seeAlso <gx_w20.ttl> .
+    rdfs:seeAlso <gx_w20.ttl> , <modgui.ttl> .
 
 

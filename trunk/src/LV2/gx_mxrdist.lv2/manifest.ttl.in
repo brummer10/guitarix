@@ -23,4 +23,4 @@
 <http://guitarix.sourceforge.net/plugins/gx_mxrdist_#_mxrdist_>
     a lv2:Plugin ;
     lv2:binary <gx_mxrdist@LIB_EXT@>  ;
-    rdfs:seeAlso <gx_mxrdist.ttl> .
+    rdfs:seeAlso <gx_mxrdist.ttl> , <modgui.ttl> .
