@@ -7,6 +7,9 @@
 #include <algorithm>
 #include <cmath>
 #include <vector>
+#if defined(__aarch64__) && defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 #include "gx_common.h"
 #include "gx_pluginlv2.h"
@@ -18,13 +21,20 @@ class BlockDsp : public PluginLV2 {
     static constexpr unsigned block = 128;
     static constexpr double pi = 3.141592653589793;
 
-    // One immutable table shared by instances. Construct it during setup.
-    struct Oscillator {
+    // Immutable tables shared by instances. Construct them during setup.
+    struct Tables {
         double wave[65536];
+#if defined(__aarch64__) && defined(__ARM_NEON)
+        double powers[257];
+#endif
 
-        Oscillator() {
+        Tables() {
             for (unsigned i = 0; i < 65536; ++i)
                 wave[i] = std::sin((2 * pi / 65536) * i);
+#if defined(__aarch64__) && defined(__ARM_NEON)
+            for (int i = -128; i <= 128; ++i)
+                powers[128 + i] = std::exp2(i / 32.0);
+#endif
         }
     };
 
@@ -57,7 +67,7 @@ class BlockDsp : public PluginLV2 {
 
     Line lines[8];
     double bus[8][block], lfo[block];
-    const double *wave;
+    const Tables *tables;
     unsigned position, chunk;
     double rate, oscPhase, step, lfoGain, follow, release, alpha, beta;
     const float *ports[T60M + 1] = {};
@@ -78,8 +88,8 @@ class BlockDsp : public PluginLV2 {
     }
 
     void init(unsigned sampleRate) {
-        static const Oscillator oscillator;
-        wave = oscillator.wave;
+        static const Tables shared;
+        tables = &shared;
         rate = sampleRate;
         initialized = false;
         // shimmizita_rev_fdn in the natural order of the Hadamard matrix.
@@ -200,6 +210,35 @@ class BlockDsp : public PluginLV2 {
         return std::exp2(std::min(1023.0, octaves));
     }
 
+    void pitchRatios(double *data, unsigned count) const {
+        unsigned i = 0;
+#if defined(__aarch64__) && defined(__ARM_NEON)
+        // Split x into k/32 and a small remainder. Approximate exp(r)
+        // for |r| <= ln(2)/64. The degree-six Taylor remainder is below
+        // 4e-18 before rounding. Use libm outside the table and for tails.
+        for (; i + 1 < count; i += 2) {
+            const float64x2_t x = vld1q_f64(data + i);
+            if (!(vmaxvq_f64(vabsq_f64(x)) <= 4.0)) {
+                data[i] = pitchRatio(data[i]);
+                data[i + 1] = pitchRatio(data[i + 1]);
+                continue;
+            }
+            const float64x2_t k = vrndnq_f64(x * 32.0);
+            const int64x2_t index = vcvtq_s64_f64(k);
+            const float64x2_t base = {
+                tables->powers[128 + index[0]], tables->powers[128 + index[1]]
+            };
+            const float64x2_t r = (x - k * (1.0 / 32)) * 0.6931471805599453;
+            const float64x2_t r2 = r * r;
+            const float64x2_t even = 1.0 + r2 * (.5 + r2 * (1./24 + r2 * (1./720)));
+            const float64x2_t odd = 1.0 + r2 * (1./6 + r2 * (1./120));
+            vst1q_f64(data + i, base * (even + r * odd));
+        }
+#endif
+        for (; i < count; ++i)
+            data[i] = pitchRatio(data[i]);
+    }
+
     template<Path path>
     void feedback(Line& line, const double *input, unsigned count) {
         double x1 = line.x1, x2 = line.x2, low = line.low, mid = line.mid;
@@ -207,6 +246,7 @@ class BlockDsp : public PluginLV2 {
         const double mix = value[PSDRYWET], depth = value[DEPTH];
         const unsigned size = line.feedback.size();
         unsigned fb = line.fbPos;
+        double filtered[block], ratios[block];
         for (unsigned k = 0; k < count; ++k) {
             low = alpha * low + beta * (x1 + x2);
             mid = line.pole * mid + line.gain * (x1 + line.shelf * low);
@@ -216,6 +256,11 @@ class BlockDsp : public PluginLV2 {
             const double y = 1e-20 + 0.35355339059327373 * mid;
             const double amp = std::abs(y);
             env = release * std::max(amp, env) + (1 - release) * amp;
+            if (path == Modulated) {
+                filtered[k] = y;
+                ratios[k] = line.shift * (.5 + depth * (lfo[k] + follow * env));
+                continue;
+            }
             const unsigned i = position + k;
             line.pitch[i & 65535] = y;
             double shifted;
@@ -223,13 +268,22 @@ class BlockDsp : public PluginLV2 {
                 // At phase zero the crossfade selects the second tap.
                 shifted = line.pitch[(i - 2048) & 65535];
             } else {
-                double ratio = line.ratio;
-                if (path == Modulated)
-                    ratio = pitchRatio(line.shift * (.5 + depth * (lfo[k] + follow * env)));
-                shifted = line.transpose(i, ratio);
+                shifted = line.transpose(i, line.ratio);
             }
             line.feedback[fb] = (1 - mix) * y + mix * shifted;
             if (++fb == size) fb = 0;
+        }
+        if (path == Modulated) {
+            // Ratios are independent. Delay reads and writes must stay in
+            // sample order, including for negative signed remainders.
+            pitchRatios(ratios, count);
+            for (unsigned k = 0; k < count; ++k) {
+                const unsigned i = position + k;
+                line.pitch[i & 65535] = filtered[k];
+                const double shifted = line.transpose(i, ratios[k]);
+                line.feedback[fb] = (1 - mix) * filtered[k] + mix * shifted;
+                if (++fb == size) fb = 0;
+            }
         }
         line.x1 = x1;
         line.x2 = x2;
@@ -255,7 +309,7 @@ class BlockDsp : public PluginLV2 {
                 if (oscPhase >= 1)
                     oscPhase -= 1;
                 if (!fixed)
-                    lfo[k] = lfoGain * wave[unsigned(65536 * oscPhase) & 65535];
+                    lfo[k] = lfoGain * tables->wave[unsigned(65536 * oscPhase) & 65535];
             }
             for (unsigned i = 0; i < 8; ++i) {
                 Line& line = lines[i];
