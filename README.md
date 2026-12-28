@@ -61,6 +61,10 @@ Guitarix can also load up LADSPA and LV2 plugins to comply the effect chain.
 - python3,
 - sassc,
 
+## Remote User Interface
+
+[guitariqx](https://kleag.github.io/guitariqx/?ref=guitarix-readme) is an independent user interface for the guitarix engine, not an official guitarix project. It is made with Qt Quick and connects to a headless engine (`guitarix -N -p 7000`), on the same computer or on another one, for example a Raspberry Pi. The source code is in the [guitariqx](https://github.com/kleag/guitariqx) GitHub repository.
+
 ## Hardware Optimization and Containerized Deployment
 
 Guitarix can be easily built with hardware optimizations and deployed in a containerized environment using GuitarixContainer, a Docker-based solution. This approach ensures the code is automatically built for your hardware, enabling low-latency performance, especially when running Neural Amp Modeler (NAM) module. Perfect for devices like Raspberry Pi or laptop/workstation setups. Learn more at the [GuitarixContainer](https://github.com/fjammes/GuitarixContainer) GitHub repository.
