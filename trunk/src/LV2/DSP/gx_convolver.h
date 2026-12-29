@@ -25,6 +25,8 @@
 
 #include <zita-convolver.h>
 #include <stdint.h>
+#include <unistd.h>
+#include <atomic>
 #include "gx_resampler.h"
 #include "../../../config.h"
 /* GxConvolver */
@@ -32,14 +34,15 @@
 class GxConvolverBase: protected Convproc
 {
 protected:
-  volatile bool ready;
+  std::atomic<bool> ready;
+  std::atomic<bool> busy; // the audio thread is in compute()
   bool sync;
   void adjust_values(uint32_t audio_size, uint32_t& count, uint32_t& offset,
                      uint32_t& delay, uint32_t& ldelay, uint32_t& length,
                      uint32_t& size, uint32_t& bufsize);
   uint32_t buffersize;
   uint32_t samplerate;
-  GxConvolverBase(): ready(false), sync(false), buffersize(), samplerate() {}
+  GxConvolverBase(): ready(false), busy(false), sync(false), buffersize(), samplerate() {}
   ~GxConvolverBase();
 public:
   inline void set_buffersize(uint32_t sz)
@@ -60,9 +63,11 @@ public:
   }
   bool checkstate();
   using Convproc::state;
+  // When this returns, the audio thread doesn't use the buffers until start()
   inline void set_not_runnable()
   {
     ready = false;
+    while (busy) usleep(100);
   }
   inline bool is_runnable()
   {
@@ -95,7 +100,10 @@ public:
   bool compute(int32_t count, float* input, float *output);
   bool compute(int32_t count, float* buffer)
   {
-    return is_runnable() ? compute(count, buffer, buffer) : true;
+    busy = true; // must come before is_runnable(), see set_not_runnable()
+    bool ret = is_runnable() ? compute(count, buffer, buffer) : true;
+    busy = false;
+    return ret;
   }
   
   bool configure_stereo(int32_t count, float *impresp, uint32_t imprate);
@@ -103,7 +111,10 @@ public:
   bool compute_stereo(int32_t count, float* input, float* input1, float *output, float *output1);
   bool compute_stereo(int32_t count, float* buffer, float* buffer1)
   {
-    return is_runnable() ? compute_stereo(count, buffer, buffer1, buffer, buffer1) : true;
+    busy = true; // must come before is_runnable(), see set_not_runnable()
+    bool ret = is_runnable() ? compute_stereo(count, buffer, buffer1, buffer, buffer1) : true;
+    busy = false;
+    return ret;
   }
   static void run_static(uint32_t n_samples, GxSimpleConvolver *p, float *output);
   static void run_static(uint32_t n_samples, GxSimpleConvolver *p, float *input, float *output);
